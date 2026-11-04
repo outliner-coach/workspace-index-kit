@@ -4,6 +4,8 @@
 # 설정은 환경변수 또는 ~/.config/hindsight/env 의 HINDSIGHT_BACKUP_REMOTE(예 user@host:/srv/hindsight/backups/)와
 # HINDSIGHT_SSH_KEY(키 파일 경로). 키는 경로만 쓰고 내용은 출력하지 않는다. REMOTE 가 없으면 건너뛴다.
 set -u
+# 백업 사본·로그를 다른 계정이 읽지 못하게 한다.
+umask 077
 
 ENV_FILE="${HINDSIGHT_ENV_FILE:-$HOME/.config/hindsight/env}"
 env_value() {
@@ -20,6 +22,7 @@ STATE_DIR="$HOME/.local/state/hindsight"
 LOG="$STATE_DIR/pull-backups.log"
 
 mkdir -p "$DEST" "$STATE_DIR" || exit 1
+chmod 700 "$DEST" "$STATE_DIR" 2>/dev/null
 
 log() {
     echo "$(date '+%F %T %z') $1" >> "$LOG"
@@ -49,10 +52,11 @@ fi
 keep_days="${HINDSIGHT_PULL_KEEP_DAYS:-60}"
 keep_min="${HINDSIGHT_PULL_KEEP_MIN:-7}"
 total=$(ls -d "$DEST"/????-??-?? 2>/dev/null | wc -l | tr -d ' ')
-for d in $(find "$DEST" -maxdepth 1 -type d -name '????-??-??' -mtime +"$keep_days" 2>/dev/null | sort); do
+# 공백이 있는 경로에도 안전하게 읽는다. 프로세스 치환이라 total 변경이 서브셸에 갇히지 않는다.
+while IFS= read -r -d '' d; do
     [ "$total" -gt "$keep_min" ] || break
     rm -rf -- "$d" && total=$((total-1))
-done
+done < <(find "$DEST" -maxdepth 1 -type d -name '????-??-??' -mtime +"$keep_days" -print0 2>/dev/null | sort -z)
 latest=$(ls -1d "$DEST"/????-??-?? 2>/dev/null | tail -1)
 count=0
 [ -n "$latest" ] && count=$(ls -1 "$latest"/*.zip 2>/dev/null | wc -l | tr -d ' ')

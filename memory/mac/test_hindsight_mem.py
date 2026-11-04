@@ -248,6 +248,21 @@ class ConfigTest(Base):
         os.remove(self.envfile)
         self.assertEqual(hm.load_config()["HINDSIGHT_URL"], "")
 
+    def test_plain_http_only_for_loopback(self):
+        for ok in ("http://127.0.0.1:9", "http://localhost:8888", "http://[::1]:8888", "https://example.invalid"):
+            hm.check_url_scheme(ok)
+        for bad in ("http://example.invalid", "http://10.0.0.5:8888", "ftp://127.0.0.1", "example.invalid"):
+            with self.assertRaises(RuntimeError) as cm:
+                hm.check_url_scheme(bad)
+            self.assertNotIn("test-key-value", str(cm.exception))
+
+    def test_http_rejects_plain_remote_without_request(self):
+        os.environ["HINDSIGHT_URL"] = "http://example.invalid"
+        with mock.patch.object(urllib.request, "urlopen") as m:
+            with self.assertRaises(RuntimeError):
+                hm.http("GET", "/health")
+            m.assert_not_called()
+
     def test_missing_url_is_error_not_request(self):
         with open(self.envfile, "w", encoding="utf-8") as f:
             f.write("HINDSIGHT_API_KEY=test-key-value\n")

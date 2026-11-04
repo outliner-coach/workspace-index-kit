@@ -21,7 +21,7 @@ services:
     ports:
       - "127.0.0.1:8888:8888"                   # 백업 스크립트용 루프백. 바깥은 Caddy 로만
   caddy:
-    image: caddy:2
+    image: caddy:2.8.4                          # 버전 고정: 예고 없는 메이저 이후 변경을 막는다
     container_name: caddy
     restart: unless-stopped
     environment:

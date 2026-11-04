@@ -5,6 +5,8 @@
 # 키는 /opt/hindsight/.env 의 HINDSIGHT_API_TENANT_API_KEY에서 읽어 헤더에만 쓴다(출력 금지).
 # 종료: 0 성공(은행 없음 포함), 1 실패한 은행이 있거나 목록을 못 받음.
 set -u
+# 백업 폴더·ZIP·로그를 다른 계정이 읽지 못하게 한다(새로 만드는 파일은 소유자만).
+umask 077
 
 ENV_FILE="${HINDSIGHT_ENV_FILE:-/opt/hindsight/.env}"
 ROOT="${HINDSIGHT_BACKUP_ROOT:-/opt/hindsight/backups}"
@@ -74,8 +76,9 @@ cleanup_old() {
     # 최근 KEEP_MIN개 폴더는 날짜와 무관하게 항상 남긴다.
     local keep_min="${HINDSIGHT_BACKUP_KEEP_MIN:-7}"
     local total
-    total=$(ls -d "$ROOT"/????-??-?? 2>/dev/null | wc -l)
-    for d in $(ls -d "$ROOT"/????-??-?? 2>/dev/null | sort); do
+    total=$(find "$ROOT" -maxdepth 1 -type d -name '????-??-??' 2>/dev/null | wc -l)
+    # 공백이 있는 경로에도 안전하게 읽는다. 프로세스 치환이라 total 변경이 서브셸에 갇히지 않는다.
+    while IFS= read -r -d '' d; do
         [ -d "$d" ] || continue
         [ "$total" -gt "$keep_min" ] || break
         name=$(basename "$d")
@@ -83,7 +86,7 @@ cleanup_old() {
             rm -rf -- "$d"
             total=$((total-1))
         fi
-    done
+    done < <(find "$ROOT" -maxdepth 1 -type d -name '????-??-??' -print0 2>/dev/null | sort -z)
 }
 
 if [ -z "$BANKS" ]; then
