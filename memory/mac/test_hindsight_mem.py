@@ -781,6 +781,100 @@ class SummarySyncTest(SummaryBase):
         self.assertTrue(err.strip())
 
 
+class SummaryUpdateTest(SummarySyncTest):
+    """summary-sync --update. 부모 setUp의 가짜 서버(outer만 요약 있음)를 쓴다."""
+
+    def setUp(self):
+        super(SummaryUpdateTest, self).setUp()
+        self.current = {"source_query": hm.SUMMARY_QUERY, "max_tokens": hm.SUMMARY_MAX_TOKENS,
+                        "trigger": dict(hm.SUMMARY_TRIGGER)}
+        base = self.responder
+
+        def responder(req):
+            path = req.full_url.split("example.invalid", 1)[1].split("?")[0]
+            if req.get_method() == "GET" and path.endswith(MM) and path.split("/")[4] == "outer":
+                d = {"id": "project-summary", "content": ""}
+                d.update(self.current)
+                return FakeResp(d)
+            return base(req)
+        self.responder = responder
+
+    def mm_calls(self, bank="outer"):
+        return [(m, u) for m, u in self.calls() if "/banks/%s/" % bank in u and m in ("PATCH", "POST")]
+
+    def test_query_text(self):
+        for word in ("기억에 없음", "충돌:", "(이전:", "YYYY-MM-DD"):
+            self.assertIn(word, hm.SUMMARY_QUERY)
+        self.assertEqual(hm.SUMMARY_MAX_TOKENS, 800)
+
+    def test_create_body_uses_summary_query(self):
+        code, _, _ = self.run_main(["summary-sync", "--token", "tok"])
+        self.assertEqual(code, 0)
+        posts = [r for r in self.requests if r.get_method() == "POST" and r.full_url.endswith("/mental-models")]
+        self.assertTrue(posts)
+        body = json.loads(posts[0].data.decode("utf-8"))
+        self.assertEqual(body["source_query"], hm.SUMMARY_QUERY)
+
+    def test_update_patches_then_refreshes_when_different(self):
+        self.current["source_query"] = "옛 질의"
+        code, out, err = self.run_main(["summary-sync", "--token", "tok", "--update"])
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.mm_calls(), [
+            ("PATCH", "/v1/default/banks/outer" + MM),
+            ("POST", "/v1/default/banks/outer" + MM + "/refresh")])
+        patch = [r for r in self.requests if r.get_method() == "PATCH"][0]
+        body = json.loads(patch.data.decode("utf-8"))
+        self.assertEqual(body, {"source_query": hm.SUMMARY_QUERY, "max_tokens": hm.SUMMARY_MAX_TOKENS,
+                                "trigger": hm.SUMMARY_TRIGGER})
+        self.assertIn("outer: 갱신", out)
+        self.assertIn("요약: 생성 3, 갱신 1, 이미 있음 0, 실패 0", out)
+
+    def test_update_patches_when_max_tokens_or_trigger_differ(self):
+        for key, val in (("max_tokens", 2048), ("trigger", {})):
+            self.requests[:] = []
+            self.current = {"source_query": hm.SUMMARY_QUERY, "max_tokens": hm.SUMMARY_MAX_TOKENS,
+                            "trigger": dict(hm.SUMMARY_TRIGGER)}
+            self.current[key] = val
+            code, out, _ = self.run_main(["summary-sync", "--token", "tok", "--update"])
+            self.assertEqual(code, 0)
+            self.assertIn("outer: 갱신", out)
+
+    def test_update_same_no_patch(self):
+        code, out, _ = self.run_main(["summary-sync", "--token", "tok", "--update"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.mm_calls(), [])
+        self.assertIn("outer: 이미 있음", out)
+        self.assertIn("요약: 생성 3, 갱신 0, 이미 있음 1, 실패 0", out)
+
+    def test_update_ignores_server_default_trigger_keys(self):
+        self.current["trigger"] = dict(hm.SUMMARY_TRIGGER, budget="mid", fact_types=None)
+        code, out, _ = self.run_main(["summary-sync", "--token", "tok", "--update"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.mm_calls(), [])
+        self.assertIn("outer: 이미 있음", out)
+
+    def test_update_creates_missing(self):
+        code, _, _ = self.run_main(["summary-sync", "--token", "tok", "--update"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.created(), ["alpha", "gone", "workspace-index"])
+
+    def test_without_update_never_patches(self):
+        self.current["source_query"] = "옛 질의"
+        code, out, _ = self.run_main(["summary-sync", "--token", "tok"])
+        self.assertEqual(code, 0)
+        self.assertFalse([r for r in self.requests if r.get_method() == "PATCH"])
+        self.assertIn("outer: 이미 있음", out)
+        self.assertIn("요약: 생성 3, 이미 있음 1, 실패 0", out)
+        self.assertNotIn("갱신", out)
+
+    def test_update_failure_exit1(self):
+        self.current["source_query"] = "옛 질의"
+        self.fail_banks = {"outer"}
+        code, out, _ = self.run_main(["summary-sync", "--token", "tok", "--update"])
+        self.assertEqual(code, 1)
+        self.assertIn("outer: 실패", out)
+
+
 class StartSummaryTest(Base):
     def setUp(self):
         super(StartSummaryTest, self).setUp()

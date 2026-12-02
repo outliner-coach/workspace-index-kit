@@ -226,6 +226,27 @@ class CatalogTestCase(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("ERROR alpha:", out)
 
+    def test_optional_past_caution_heading_at_end(self):
+        ok = BODY + "## 지난 주의\n- 해소: 2000-01-01, 근거\n"
+        self.write_card("alpha", make_card("alpha", "alpha", body=ok))
+        code, out = self.run_script("check", "--no-coverage")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("ERROR", out)
+
+    def test_past_caution_heading_before_related_is_error(self):
+        bad = BODY.replace("## 관련 폴더\n없음\n", "## 지난 주의\n- 옛것\n## 관련 폴더\n없음\n")
+        self.write_card("alpha", make_card("alpha", "alpha", body=bad))
+        code, out = self.run_script("check", "--no-coverage")
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR alpha:", out)
+
+    def test_past_caution_heading_twice_is_error(self):
+        bad = BODY + "## 지난 주의\n- a\n## 지난 주의\n- b\n"
+        self.write_card("alpha", make_card("alpha", "alpha", body=bad))
+        code, out = self.run_script("check", "--no-coverage")
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR alpha:", out)
+
     # --- (d) pii + read_scope 빔 ---
     def test_pii_requires_read_scope(self):
         self.write_card("alpha", make_card("alpha", "alpha", sensitive="pii"))
@@ -1214,6 +1235,16 @@ class BriefTestCase(unittest.TestCase):
             code, out, err = self.call(name, read_only=True)
             self.assertNotIn("secret", out + err)
             self.assertNotIn("token.txt", out)
+
+    def test_brief_caution_excludes_past_caution_section(self):
+        body = BODY + "## 지난 주의\n- 해소: 2000-01-01, ZZ_PAST_ONLY\n"
+        with open(os.path.join(self.catalog, "both.md"), "w", encoding="utf-8") as f:
+            f.write(make_card("both", "both", entry_docs="[README.md, docs/b.md, CLAUDE.md]",
+                              body=body))
+        code, out, err = self.call("both")
+        self.assertEqual(code, 0, err)
+        self.assertIn("특이사항 없음", out)
+        self.assertNotIn("ZZ_PAST_ONLY", out)
 
     def test_brief_writes_nothing(self):
         def snapshot():

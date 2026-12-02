@@ -2,7 +2,7 @@
 """hindsight-mem: 맥에서 Hindsight 기억 저장소를 쓰는 명령.
 
 Python 3.9 표준 라이브러리만 쓴다. 비밀값(API 키)은 어디에도 출력하지 않는다.
-부명령: resolve-bank, recent, recall, retain, forget, flush-queue, summary-sync, session-start-context.
+부명령: resolve-bank, recent, recall, retain, forget, flush-queue, summary-sync [--update], session-start-context.
 """
 import argparse
 import datetime
@@ -55,7 +55,13 @@ SUMMARY_NAME = "프로젝트 요약"
 SUMMARY_QUERY = (
     "이 프로젝트의 현재 상태는 어떤가? 다음에 할 일은 무엇인가? "
     "작업할 때 알아 둘 함정이나 주의할 점은 무엇인가? "
-    "답은 반드시 한국어로, 짧은 소제목과 목록을 쓴 마크다운으로 써라.")
+    "답은 반드시 한국어로, 짧은 소제목과 목록을 쓴 마크다운으로 간결하게 써라(절마다 다섯 항목 이내). "
+    "항목마다 근거 기억의 날짜(YYYY-MM-DD)를 붙여라. "
+    "나중 기억이 바꾼 내용은 새 내용만 쓰고 뒤에 '(이전: 옛 내용)'을 붙여라. "
+    "기억끼리 어긋나고 어느 쪽이 나중인지 가릴 수 없으면 '충돌:'로 시작해 둘 다 날짜와 함께 적어라. "
+    "사용자 결정으로 적힌 내용은 에이전트의 관찰·추론보다 앞선다. "
+    "이미 끝난 일은 '다음 할 일'에 넣지 마라. "
+    "기억에 없는 것은 추측하지 말고 '기억에 없음'이라고 써라.")
 SUMMARY_MAX_TOKENS = 800
 SUMMARY_TRIGGER = {"refresh_after_consolidation": True, "mode": "full"}
 SUMMARY_SKIP_BANKS = ("restore-test",)
@@ -618,6 +624,28 @@ def ensure_summary(bank, timeout=None):
     return "created"
 
 
+def update_summary(bank):
+    """없으면 만들고, 있는데 질의문·max_tokens·trigger가 다르면 PATCH 뒤 refresh한다.
+    'created'|'updated'|'exists'를 돌려주고, 실패는 예외로 올린다."""
+    cur = get_summary(bank)
+    if cur is None:
+        return ensure_summary(bank)
+    trigger = cur.get("trigger") if isinstance(cur.get("trigger"), dict) else {}
+    # trigger는 우리가 정한 키만 비교한다(서버가 기본값 키를 덧붙여 돌려줘도 매번 갱신하지 않게).
+    if (cur.get("source_query") == SUMMARY_QUERY
+            and cur.get("max_tokens") == SUMMARY_MAX_TOKENS
+            and all(trigger.get(k) == v for k, v in SUMMARY_TRIGGER.items())):
+        return "exists"
+    body = {
+        "source_query": SUMMARY_QUERY,
+        "max_tokens": SUMMARY_MAX_TOKENS,
+        "trigger": dict(SUMMARY_TRIGGER),
+    }
+    http("PATCH", api_path("mental_model", bank, SUMMARY_ID), body=body)
+    http("POST", api_path("mental_model_refresh", bank, SUMMARY_ID))
+    return "updated"
+
+
 def rebuild_summary(bank):
     """요약이 있으면 비운 뒤 처음부터 다시 갱신을 요청한다. 'none'·'requested'. 실패는 예외."""
     if get_summary(bank) is None:
@@ -854,21 +882,26 @@ def cmd_summary_sync(args):
     except Exception as e:
         err("은행 목록을 받지 못했습니다 (%s)" % describe_error(e))
         return 1
-    counts = {"created": 0, "exists": 0, "failed": 0}
-    label = {"created": "생성", "exists": "이미 있음"}
+    update = getattr(args, "update", False)
+    counts = {"created": 0, "updated": 0, "exists": 0, "failed": 0}
+    label = {"created": "생성", "updated": "갱신", "exists": "이미 있음"}
     for bank in banks:
         if not summary_target_name(bank):
             continue
         try:
             if not bank_has_documents(bank):
                 continue
-            result = ensure_summary(bank)
+            result = update_summary(bank) if update else ensure_summary(bank)
             print("%s: %s" % (bank, label[result]))
             counts[result] += 1
         except Exception as e:
             print("%s: 실패 (%s)" % (bank, describe_error(e)))
             counts["failed"] += 1
-    print("요약: 생성 %d, 이미 있음 %d, 실패 %d" % (counts["created"], counts["exists"], counts["failed"]))
+    if update:
+        print("요약: 생성 %d, 갱신 %d, 이미 있음 %d, 실패 %d" % (
+            counts["created"], counts["updated"], counts["exists"], counts["failed"]))
+    else:
+        print("요약: 생성 %d, 이미 있음 %d, 실패 %d" % (counts["created"], counts["exists"], counts["failed"]))
     return 1 if counts["failed"] else 0
 
 
@@ -1013,6 +1046,8 @@ def build_parser():
     s = sub.add_parser("summary-sync", help="문서가 있는 은행마다 프로젝트 요약을 없으면 만든다(주 세션 전용)")
     s.add_argument("--token", required=True)
     s.add_argument("--session")
+    s.add_argument("--update", action="store_true",
+                   help="이미 있는 요약도 질의문·max_tokens·trigger가 다르면 PATCH 뒤 refresh한다(은행마다 언어모델 1회)")
     s.set_defaults(func=cmd_summary_sync)
 
     s = sub.add_parser("session-start-context", help="세션 시작 훅 컨텍스트")

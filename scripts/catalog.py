@@ -41,6 +41,9 @@ STATUS_ORDER = {s: i for i, s in enumerate(STATUSES)}
 GROUPS = ["업무", "사이드 프로젝트", "생활", "학습·실험"]   # config.json 의 groups 로 바꾼다
 SENSITIVES = ["none", "credentials", "pii"]
 HEADINGS = ["## 한눈에", "## 들어갈 때 읽을 것", "## 주의", "## 관련 폴더"]
+# 선택 절: 맨 끝에 한 번만. 해소된 '주의' 항목을 `해소: 날짜, 근거`로 닫은 뒤 다음 갱신 때
+# 이 절로 내려, '주의'에는 현재 항목만 남긴다(docs/card-format.md '낡은 사실 닫기').
+OPTIONAL_LAST_HEADING = "## 지난 주의"
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -454,9 +457,10 @@ def validate_card_shape(card):
         errs.append("sensitive: pii 인데 read_scope 가 비어 있음")
     if card.fm_end_line is not None:
         headings = [l.rstrip() for l in card.body.split("\n") if l.startswith("## ")]
-        if headings != HEADINGS:
-            errs.append("본문 절 제목이 %s 순서여야 함(현재: %s)"
-                        % (", ".join(HEADINGS), ", ".join(headings) or "없음"))
+        if headings != HEADINGS and headings != HEADINGS + [OPTIONAL_LAST_HEADING]:
+            errs.append("본문 절 제목이 %s 순서여야 함(맨 끝 `%s`는 선택)(현재: %s)"
+                        % (", ".join(HEADINGS), OPTIONAL_LAST_HEADING,
+                           ", ".join(headings) or "없음"))
     return errs
 
 

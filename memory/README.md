@@ -9,7 +9,7 @@
 ```
 맥 Claude Code 세션
   ├─ 세션 시작 훅  ~/.claude/hooks/hindsight-session-start.sh  → 은행 해석 → 프로젝트 요약 + 최근 기억 3건 + 안내문 주입
-  ├─ 명령          ~/.claude/scripts/hindsight-mem (recall / retain / forget / recent / flush-queue / summary-sync)
+  ├─ 명령          ~/.claude/scripts/hindsight-mem (recall / retain / forget / recent / flush-queue / summary-sync [--update])
   └─ 스킬          ~/.claude/skills/memory-save ("세션 종료"·"기억해"·"잊어줘"·"정정해")
         │ HTTPS + Bearer 공유키
         ▼
@@ -70,7 +70,7 @@ HINDSIGHT_SSH_KEY=~/.ssh/my-server-key
 ## 세션에서 쓰는 법
 
 - **세션 시작**: 훅이 "# 기억 저장소 (Hindsight)" 절을 넣는다. 순서는 머리 줄(은행, 저장 토큰, 대기열 상태) → `## 프로젝트 요약 (자동 생성 · 갱신 YYYY-MM-DD HH:MM)`(이 맥의 현지 시각) + "언어모델이 기억에서 만든 요약이다. 최근 기억이나 프로젝트 파일과 어긋나면 그쪽을 따른다." 줄 + 요약 본문(4,000자 상한) → `## 최근 기억` 3건 → `## 사용법`. 요약이 없거나 비었거나 조회가 실패·시간 초과면 요약 절만 빠진다. 서버에 닿지 못하면 최근 기억 자리에 "닿지 못했습니다" 한 줄만 나오고 작업은 계속된다. 훅은 저장된 요약을 읽기만 하고 언어모델을 부르지 않는다. 훅 전체 상한 11초(토큰 발급 → 대기열 재전송 최대 6초 → 요약 조회 최대 3초, 최근 기억 몫 4초를 남기고 1초 미만이면 건너뜀 → 최근 기억 조회).
-- **프로젝트 요약**: 은행마다 Hindsight mental model 하나(id `project-summary`, 이름 "프로젝트 요약"). 질문은 현재 상태·다음 할 일·함정이고 답은 한국어 마크다운(최대 800토큰). `trigger`는 `refresh_after_consolidation: true`, `mode: full`이라 서버가 새 기억을 통합한 뒤 처음부터 다시 쓴다. 대상 은행은 카드 name(removed 포함)과 `workspace-index`이며 `restore-test`는 제외한다. 질문·토큰 상한 같은 값은 `hindsight_mem.py` 머리의 `SUMMARY_*` 상수다.
+- **프로젝트 요약**: 은행마다 Hindsight mental model 하나(id `project-summary`, 이름 "프로젝트 요약"). 질문은 현재 상태·다음 할 일·함정이고 답은 한국어 마크다운(최대 800토큰, 절마다 다섯 항목 이내). 항목마다 근거 기억의 날짜를 붙이고, 나중 기억이 바꾼 내용은 `(이전: …)`, 가릴 수 없는 어긋남은 `충돌:`로 둘 다 적고, 끝난 일은 다음 할 일에서 빼고, 기억에 없는 것은 "기억에 없음"이라 쓰며, 사용자 결정을 에이전트 관찰보다 앞세우게 한다. `trigger`는 `refresh_after_consolidation: true`, `mode: full`이라 서버가 새 기억을 통합한 뒤 처음부터 다시 쓴다. 대상 은행은 카드 name(removed 포함)과 `workspace-index`이며 `restore-test`는 제외한다. 질문·토큰 상한 같은 값은 `hindsight_mem.py` 머리의 `SUMMARY_*` 상수다.
 - **"세션 종료"**: 진행 문서(PROGRESS·PLAN)를 정리한 뒤 `/memory-save`가 인계문(결정과 이유 / 함정과 배운 것 / 남은 일과 다음 첫 행동)을 저장한다. **파일이 정본이고 기억 저장소는 빨리 떠올리는 층이다.**
 - **"기억해"** → `/memory-save note`. 설계를 바꾸는 결정·되돌리기 어려운 선택·재현하기 어려운 함정이 나오면 에이전트가 스스로 저장한다.
 - **"잊어줘 <대상>"** → `/memory-save forget`(후보를 보여 주고 확인 뒤 삭제). **"정정해 <대상> → <새 내용>"** → `/memory-save correct`.
@@ -89,7 +89,7 @@ HINDSIGHT_SSH_KEY=~/.ssh/my-server-key
 | `recall "<질의>" [--bank B]` | 의미 검색 | 실패 0 + stderr |
 | `retain [파일] --kind handoff\|note\|correction\|retraction --token T [--bank B]` | 저장. 식별자 `<은행>-<시각>-<세션 앞 8자>` 출력. 직접 저장 성공 뒤 요약이 없으면 생성 | 토큰 불일치 4, 은행 거부 2, 실패 시 대기열 적재 0 |
 | `forget <식별자> --token T [--bank B]` | 문서 삭제 뒤 요약 clear → refresh | 토큰 불일치 4, 삭제 실패 1, 요약 재생성 실패는 안내 줄 + 0 |
-| `summary-sync --token T [--session S]` | 서버 은행 중 문서가 1건 이상인 요약 대상 은행마다 요약이 없으면 만든다. 은행별 `<은행>: 생성\|이미 있음\|실패 (…)`와 마지막 줄 `요약: 생성 N, 이미 있음 N, 실패 N` | 토큰 불일치 4, 은행 목록 실패·은행 하나라도 실패 1 |
+| `summary-sync --token T [--session S] [--update]` | 서버 은행 중 문서가 1건 이상인 요약 대상 은행마다 요약이 없으면 만든다. `--update`면 이미 있는 요약도 질의문·`max_tokens`·trigger(정한 키만 비교)가 다르면 PATCH 뒤 refresh. 은행별 `<은행>: 생성\|갱신\|이미 있음\|실패 (…)`와 마지막 줄 `요약: 생성 N, 이미 있음 N, 실패 N`(`--update`면 `생성 N, 갱신 N, 이미 있음 N, 실패 N`) | 토큰 불일치 4, 은행 목록 실패·은행 하나라도 실패 1 |
 | `flush-queue` | 대기열 재전송 | 0 |
 | `session-start-context` | 훅용(stdin JSON) | 항상 0 |
 
@@ -100,6 +100,7 @@ HINDSIGHT_SSH_KEY=~/.ssh/my-server-key
 - 요약 갱신(자동 갱신·`forget` 뒤 재생성·처음 생성) 한 번마다 서버 언어모델(`HINDSIGHT_API_LLM_PROVIDER` 설정의 모델)을 한 번 부른다. 저장이 잦은 은행일수록 늘어난다. 시작 훅은 비용을 만들지 않는다(저장된 본문 조회만).
 - mental model API가 있는 Hindsight 버전(예시 compose의 `1.0.0-slim`)이 필요하다. 서버 쪽 추가 설정은 없다.
 - 이미 기억이 있는 은행에 한꺼번에 만들려면 주 세션에서 `~/.claude/scripts/hindsight-mem summary-sync --token <저장 토큰>`. 멱등이다(이미 있으면 "이미 있음"). 만든 직후 본문은 비어 있고 서버가 수 초~수십 초 뒤 채운다.
+- 질의문(`SUMMARY_QUERY`)을 바꾼 뒤 이미 있는 은행에 적용하려면 주 세션에서 `~/.claude/scripts/hindsight-mem summary-sync --token <저장 토큰> --update`. 설치물이 저장소 파일을 가리키는 링크라 따로 다시 설치할 필요는 없다. 질의문이 다른 은행마다 언어모델 호출 1회이고, 같으면 건드리지 않는다.
 - 시작 컨텍스트에서 요약 본문의 `#`~`###` 제목은 `####`로 낮춰 보인다(바깥 절과 섞이지 않게).
 
 ## 보안
